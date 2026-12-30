@@ -47,6 +47,9 @@ if (what === "check") {
   const ndk = process.env.ANDROID_NDK_HOME ?? process.env.ANDROID_NDK_ROOT;
   if (!ndk) throw new Error("ANDROID_NDK_HOME is not set");
   set.push(`build.android-ndk="${ndk}"`);
+  // Bootstrap finds only the compilers in there.
+  const bin = `${ndk}/toolchains/llvm/prebuilt/${process.platform === "darwin" ? "darwin" : "linux"}-x86_64/bin`;
+  for (const tool of ["ar", "ranlib"]) set.push(`target.aarch64-linux-android.${tool}="${bin}/llvm-${tool}"`);
   const sets = set.flatMap((s) => ["--set", s]);
   const components = ["rustc", "rust-std", "clippy", "rustfmt", "llvm-tools", "rust-src"];
   await $`./x.py dist ${components} --stage ${release ? 2 : 1} --build ${HOST} --host ${HOST} --target ${TARGETS.join(",")} ${sets}`
