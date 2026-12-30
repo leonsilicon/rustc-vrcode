@@ -40,7 +40,7 @@ const results = await pool(
         ...Object.fromEntries(Object.keys(DEPS).map((name) => [`${name}/Cargo.toml`, manifest(name)])),
         "Cargo.toml": `[workspace]\nmembers = [${Object.keys(DEPS).map((name) => `"${name}"`).join(", ")}]\nresolver = "3"\n[profile.dev]\nopt-level = ${opt}\ndebug = "${debug}"\nincremental = ${incremental}\n`,
       });
-      const first = await build(work, target, { flags, log });
+      const first = await build(work, target, { flags, log, verbose: true });
       if (first.failed) throw new Error(`${label}: the first build failed:\n${first.messages.join("\n")}`);
       // Without lines in the backtraces, wrong ones would not be seen.
       if (!/a\/src\/lib\.rs:\d+/.test(first.stdout ?? "")) throw new Error(`${label}: no lines in the backtraces:\n${first.stdout}\n${first.stderr}`);

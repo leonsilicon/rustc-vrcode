@@ -19,10 +19,10 @@ export function edit(dir: string, name: string, old: string, text: string, all =
   writeFileSync(join(dir, name), all ? before.replaceAll(old, () => text) : before.replace(old, () => text));
 }
 
-export type Built = { failed: boolean; messages: string[]; code?: number; stdout?: string; stderr?: string };
+export type Built = { failed: boolean; messages: string[];  code?: number; stdout?: string; stderr?: string };
 
 /** The messages of Cargo and the compiler, and what the program does. */
-export async function build(work: string, target: string, options: { log?: string; flags?: string[]; incremental?: boolean } = {}): Promise<Built> {
+export async function build(work: string, target: string, options: { log?: string; flags?: string[]; incremental?: boolean; verbose?: boolean } = {}): Promise<Built> {
   const env = {
     ...cleanEnv(),
     RUSTC: rustc,
@@ -37,6 +37,7 @@ export async function build(work: string, target: string, options: { log?: strin
   if (built.code) {
     // Several crates can fail, and Cargo stops after the first one that does.
     const errors = built.stderr.match(/^(error(\[E\d+\])?:|thread|query).*/gm) ?? [];
+    if (options.verbose) console.log(built.stderr);
     return { failed: true, messages: [...new Set(errors)].map((line) => line.replaceAll(target, "")).sort() };
   }
   const messages = built.stderr.split("\n\n").filter((block) => block.trim()).sort();

@@ -8,7 +8,7 @@ export type Pairs = [key: bigint, value: string][];
 
 const numbers = (bytes: Uint8Array): BigUint64Array => {
   if (bytes.length % 8) throw new Error(`${bytes.length} bytes are not numbers of 64 bits`);
-  return new BigUint64Array(bytes.slice().buffer);
+  return new BigUint64Array(new Uint8Array(bytes).buffer); // a copy: the slice of a Buffer is not one
 };
 
 /** `libx.items`. */

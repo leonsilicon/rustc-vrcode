@@ -33,7 +33,7 @@ const results = await pool(all, ([name, [files, steps], { profile, incremental }
     let [builds, bad] = [0, 0];
     for (const [n, step] of [[], ...steps].entries()) {
       for (const [file, old, text] of (Array.isArray(step[0]) || !step.length ? step : [step]) as [string, string, string][]) edit(work, file, old, text);
-      const got = await build(work, target, { log, incremental });
+      const got = await build(work, target, { log, incremental, verbose: !n });
       const clean = await build(work, join(dir, "clean"), { incremental });
       await rm(join(dir, "clean"), { recursive: true, force: true, maxRetries: 5 });
       builds++;
