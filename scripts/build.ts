@@ -8,9 +8,10 @@
  * compiler is the one that the beta built, which behaves the same, compiles slower, and is ready much sooner.
  */
 import { $, Glob } from "bun";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { description } from "./description.ts";
 
 const HOST = process.platform === "darwin" ? "aarch64-apple-darwin" : "x86_64-unknown-linux-gnu";
 const TARGETS = [
@@ -25,13 +26,6 @@ const root = resolve(import.meta.dir, "..");
 const [what, ...rest] = process.argv.slice(2);
 const release = rest.includes("--release");
 const rust = resolve(rest.find((arg) => !arg.startsWith("--")) ?? "rust");
-
-/** Another one for every change of the patches: a build system must not mix up what two versions compiled. */
-export async function description(): Promise<string> {
-  const hash = new Bun.CryptoHasher("sha256");
-  for (const patch of readdirSync(`${root}/patches`).sort()) hash.update(await Bun.file(`${root}/patches/${patch}`).text());
-  return `rustc-vrcode-${hash.digest("hex").slice(0, 8)}`;
-}
 
 // On its own CI, bootstrap expects a merge commit on top of the base.
 const env: Record<string, string | undefined> = { ...process.env, GITHUB_ACTIONS: undefined, CI: undefined };

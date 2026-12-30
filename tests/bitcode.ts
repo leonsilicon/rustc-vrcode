@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Items, pool, readSymbols, run, tools, withTemp } from "./harness.ts";
+import { description } from "../scripts/description.ts";
 
 const { rustc, flags } = tools();
 let [checks, bad] = [0, 0];
@@ -93,7 +94,7 @@ await pool(TARGETS, (target) =>
 );
 
 const version = (await run([rustc, "-vV"])).stdout;
-check("the version names this compiler", /^rustc 1\.101\.0-nightly \(21b707e3f 2026-09-30\) \(rustc-vrcode-[0-9a-f]{8}\)$/m.test(version), version);
+check("the version names this compiler and these patches", version.startsWith(`rustc 1.101.0-nightly (21b707e3f 2026-09-30) (${await description()})\n`), version);
 const without = await withTemp(async (dir) => {
   await Bun.write(join(dir, "x.rs"), LIB);
   const { code } = await run([rustc, join(dir, "x.rs"), "--crate-type=lib", "--emit=metadata,link", "--out-dir", dir]);

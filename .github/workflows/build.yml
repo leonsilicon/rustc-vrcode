@@ -10,7 +10,7 @@ on:
         options: [check, fast, release]
         default: fast
       toolchain:
-        description: Test the toolchain of this earlier run (its number) instead of building one
+        description: Take the toolchain of this earlier run (its number) instead of building one. Its kind has to be chosen above
         type: string
         default: ""
       publish:
@@ -62,7 +62,7 @@ jobs:
           (cd packed && shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256" && ls -lh)
       - uses: actions/upload-artifact@v4
         with:
-          name: toolchain
+          name: ${{ inputs.build == 'release' && 'toolchain-release' || 'toolchain' }}
           path: packed
           compression-level: 0
           retention-days: 30
@@ -87,7 +87,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - uses: actions/download-artifact@v5
         with:
-          name: toolchain
+          name: ${{ inputs.build == 'release' && 'toolchain-release' || 'toolchain' }}
           path: packed
           run-id: ${{ inputs.toolchain || github.run_id }}
           github-token: ${{ github.token }}
@@ -103,15 +103,18 @@ jobs:
   publish:
     name: publish
     needs: [toolchain, test]
-    if: ${{ inputs.publish && inputs.build == 'release' && !inputs.toolchain }}
+    if: ${{ !cancelled() && inputs.publish && inputs.build == 'release' && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: toolchain
+          name: toolchain-release
           path: packed
+          run-id: ${{ inputs.toolchain || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

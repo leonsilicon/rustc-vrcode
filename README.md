@@ -43,6 +43,8 @@ Nothing has to be built locally. The workflow [`build`](.github/workflows/build.
 gh workflow run build.yml -f build=check                    # do the patches apply and compile? (Linux)
 gh workflow run build.yml -f build=fast                     # a toolchain without ThinLTO, and all tests
 gh workflow run build.yml -f build=release -f publish=true  # as the official nightly is built, all tests, and a release
+# the tests again, and a release, with the toolchain that an earlier run has built
+gh workflow run build.yml -f build=release -f publish=true -f toolchain=<number of the run>
 ```
 
 `scripts/prepare.ts` fetches rust-lang/rust at the commit in `base.txt` and applies `patches/`; `scripts/build.ts` runs
