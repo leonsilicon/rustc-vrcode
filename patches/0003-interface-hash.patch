@@ -970,7 +970,7 @@ index 154cf4f060a9..182250bc0a88 100644
          &self,
          tcx: TyCtxt<'_>,
 diff --git a/compiler/rustc_metadata/src/rmeta/encoder.rs b/compiler/rustc_metadata/src/rmeta/encoder.rs
-index 40b61a52d231..72e8f2a651f9 100644
+index 40b61a52d231..56cc746c9b11 100644
 --- a/compiler/rustc_metadata/src/rmeta/encoder.rs
 +++ b/compiler/rustc_metadata/src/rmeta/encoder.rs
 @@ -2,6 +2,7 @@ use std::borrow::Borrow;
@@ -1007,7 +1007,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  use rustc_middle::mir::interpret;
  use rustc_middle::query::Providers;
  use rustc_middle::traits::specialization_graph;
-@@ -38,20 +42,29 @@ use rustc_session::config::{OptLevel, OutputType, TargetModifier};
+@@ -38,8 +42,8 @@ use rustc_session::config::{OptLevel, OutputType, TargetModifier};
  use rustc_span::def_id::CRATE_MOD_ID;
  use rustc_span::hygiene::HygieneEncodeContext;
  use rustc_span::{
@@ -1018,9 +1018,8 @@ index 40b61a52d231..72e8f2a651f9 100644
  };
  use rustc_structures::CrateType;
  use tracing::{debug, instrument, trace};
- use twox_hash::XxHash3_128;
+@@ -47,11 +51,19 @@ use twox_hash::XxHash3_128;
  
-+use crate::creader::CStore;
  use crate::diagnostics::{FailCreateFileEncoder, FailWriteFile};
  use crate::eii::EiiMapEncodedKeyValue;
 +use crate::fs::symbol_key;
@@ -1039,7 +1038,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      tcx: TyCtxt<'tcx>,
      feat: &'tcx rustc_feature::Features,
      tables: TableBuilders,
-@@ -91,9 +104,206 @@ macro_rules! empty_proc_macro {
+@@ -91,9 +103,206 @@ macro_rules! empty_proc_macro {
      };
  }
  
@@ -1246,7 +1245,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              self.opaque.$name(value)
          })*
      }
-@@ -113,8 +323,13 @@ impl<'a, 'tcx> Encoder for EncodeContext<'a, 'tcx> {
+@@ -113,8 +322,13 @@ impl<'a, 'tcx> Encoder for EncodeContext<'a, 'tcx> {
          emit_i64(i64);
          emit_i32(i32);
          emit_i16(i16);
@@ -1261,7 +1260,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  }
  
-@@ -126,7 +341,7 @@ impl<'a, 'tcx, T> Encodable<EncodeContext<'a, 'tcx>> for LazyValue<T> {
+@@ -126,7 +340,7 @@ impl<'a, 'tcx, T> Encodable<EncodeContext<'a, 'tcx>> for LazyValue<T> {
  
  impl<'a, 'tcx, T> Encodable<EncodeContext<'a, 'tcx>> for LazyArray<T> {
      fn encode(&self, e: &mut EncodeContext<'a, 'tcx>) {
@@ -1270,7 +1269,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          if self.num_elems > 0 {
              e.emit_lazy_distance(self.position)
          }
-@@ -135,8 +350,10 @@ impl<'a, 'tcx, T> Encodable<EncodeContext<'a, 'tcx>> for LazyArray<T> {
+@@ -135,8 +349,10 @@ impl<'a, 'tcx, T> Encodable<EncodeContext<'a, 'tcx>> for LazyArray<T> {
  
  impl<'a, 'tcx, Ie, Id, T> Encodable<EncodeContext<'a, 'tcx>> for LazyTable<Ie, Id, T> {
      fn encode(&self, e: &mut EncodeContext<'a, 'tcx>) {
@@ -1283,7 +1282,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          e.emit_lazy_distance(self.position);
      }
  }
-@@ -156,12 +373,16 @@ impl<'a, 'tcx> SpanEncoder for EncodeContext<'a, 'tcx> {
+@@ -156,12 +372,16 @@ impl<'a, 'tcx> SpanEncoder for EncodeContext<'a, 'tcx> {
      }
  
      fn encode_def_index(&mut self, def_index: DefIndex) {
@@ -1302,7 +1301,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  
      fn encode_syntax_context(&mut self, syntax_context: SyntaxContext) {
-@@ -177,11 +398,292 @@ impl<'a, 'tcx> SpanEncoder for EncodeContext<'a, 'tcx> {
+@@ -177,11 +397,292 @@ impl<'a, 'tcx> SpanEncoder for EncodeContext<'a, 'tcx> {
              // metadata from proc-macro crates.
              self.hygiene_ctxt.borrow_mut().schedule_expn_data_for_encoding(expn_id);
          }
@@ -1596,7 +1595,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          match self.span_shorthands.entry(span) {
              Entry::Occupied(o) => {
                  // If an offset is smaller than the absolute position, we encode with the offset.
-@@ -214,22 +716,39 @@ impl<'a, 'tcx> SpanEncoder for EncodeContext<'a, 'tcx> {
+@@ -214,22 +715,39 @@ impl<'a, 'tcx> SpanEncoder for EncodeContext<'a, 'tcx> {
              }
          }
      }
@@ -1646,7 +1645,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
      fn encode(&self, s: &mut EncodeContext<'a, 'tcx>) {
          // Don't serialize any `SyntaxContext`s from a proc-macro crate,
-@@ -323,15 +842,11 @@ impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
+@@ -323,15 +841,11 @@ impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
              //
              // All of this logic ensures that the final result of deserialization is a 'normal'
              // Span that can be used without any additional trouble.
@@ -1667,7 +1666,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          } else {
              // Record the fact that we need to encode the data for this `SourceFile`
              let source_files =
-@@ -346,6 +861,8 @@ impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
+@@ -346,6 +860,8 @@ impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
          // Encode the start position relative to the file start, so we profit more from the
          // variable-length integer encoding.
          let lo = self.lo - source_file.start_pos;
@@ -1676,7 +1675,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
          // Encode length which is usually less than span.hi and profits more
          // from the variable-length integer encoding that we use.
-@@ -356,19 +873,27 @@ impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
+@@ -356,19 +872,27 @@ impl<'a, 'tcx> Encodable<EncodeContext<'a, 'tcx>> for SpanData {
          if tag.context().is_none() {
              ctxt.encode(s);
          }
@@ -1710,7 +1709,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          }
      }
  }
-@@ -387,6 +912,30 @@ impl<'a, 'tcx> TyEncoder<'tcx> for EncodeContext<'a, 'tcx> {
+@@ -387,6 +911,30 @@ impl<'a, 'tcx> TyEncoder<'tcx> for EncodeContext<'a, 'tcx> {
          self.opaque.position()
      }
  
@@ -1741,7 +1740,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      fn type_shorthands(&mut self) -> &mut FxHashMap<Ty<'tcx>, usize> {
          &mut self.type_shorthands
      }
-@@ -397,8 +946,13 @@ impl<'a, 'tcx> TyEncoder<'tcx> for EncodeContext<'a, 'tcx> {
+@@ -397,8 +945,13 @@ impl<'a, 'tcx> TyEncoder<'tcx> for EncodeContext<'a, 'tcx> {
  
      fn encode_alloc_id(&mut self, alloc_id: &rustc_middle::mir::interpret::AllocId) {
          let (index, _) = self.interpret_allocs.insert_full(*alloc_id);
@@ -1756,7 +1755,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  }
  
-@@ -408,7 +962,9 @@ macro_rules! record {
+@@ -408,7 +961,9 @@ macro_rules! record {
      ($self:ident.$tables:ident.$table:ident[$def_id:expr] <- $value:expr) => {{
          {
              let value = $value;
@@ -1766,7 +1765,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              $self.$tables.$table.set_some($def_id.index, lazy);
          }
      }};
-@@ -416,11 +972,44 @@ macro_rules! record {
+@@ -416,11 +971,44 @@ macro_rules! record {
  
  // Shorthand for `$self.$tables.$table.set_some($def_id.index, $self.lazy_array($value))`, which would
  // normally need extra variables to avoid errors about multiple mutable borrows.
@@ -1811,7 +1810,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              $self.$tables.$table.set_some($def_id.index, lazy);
          }
      }};
-@@ -430,7 +1019,9 @@ macro_rules! record_defaulted_array {
+@@ -430,7 +1018,9 @@ macro_rules! record_defaulted_array {
      ($self:ident.$tables:ident.$table:ident[$def_id:expr] <- $value:expr) => {{
          {
              let value = $value;
@@ -1821,7 +1820,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              $self.$tables.$table.set($def_id.index, lazy);
          }
      }};
-@@ -456,7 +1047,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -456,7 +1046,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              }
          };
          self.lazy_state = LazyState::Previous(NonZero::new(pos).unwrap());
@@ -1830,7 +1829,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  
      fn lazy<T: ParameterizedOverTcx, B: Borrow<T::Value<'tcx>>>(&mut self, value: B) -> LazyValue<T>
-@@ -536,29 +1127,50 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -536,29 +1126,50 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              }
          } else {
              for (def_index, def_key, def_path_hash) in defs.enumerated_keys_and_path_hashes() {
@@ -1887,7 +1886,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
          let local_crate_stable_id = self.tcx.stable_crate_id(LOCAL_CRATE);
  
-@@ -566,8 +1178,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -566,8 +1177,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
          //
          // The order in which we encode source files is important here: the on-disk format for
          // `Span` contains the index of the corresponding `SourceFile`.
@@ -1897,7 +1896,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              // Don't serialize imported `SourceFile`s, unless we're in a proc-macro crate.
              assert!(!source_file.is_imported() || self.is_proc_macro);
  
-@@ -611,10 +1222,21 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -611,10 +1221,21 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
              let on_disk_index: u32 =
                  on_disk_index.try_into().expect("cannot export more than U32_MAX files");
@@ -1921,7 +1920,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  
      fn encode_crate_root(&mut self) -> (LazyValue<CrateRoot>, LazyValue<CrateRootUnhashed>) {
-@@ -623,7 +1245,12 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -623,7 +1244,12 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
          macro_rules! stat {
              ($label:literal, $f:expr) => {{
@@ -1934,7 +1933,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  let res = $f();
                  stats.push(($label, self.position() - orig_pos));
                  res
-@@ -648,7 +1275,10 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -648,7 +1274,10 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              (self.encode_lang_items(), self.encode_lang_items_missing())
          });
  
@@ -1946,7 +1945,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
          let diagnostic_items = stat!("diagnostic-items", || self.encode_diagnostic_items());
  
-@@ -663,7 +1293,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -663,7 +1292,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
          _ = stat!("def-path-table", || self.encode_def_path_table());
  
          // Encode the def IDs of traits, for rustdoc and diagnostics.
@@ -1955,7 +1954,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
          // Encode the def IDs of impls, for coherence checking.
          let impls = stat!("impls", || self.encode_impls());
-@@ -690,11 +1320,18 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -690,11 +1319,18 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                      let id = self.interpret_allocs[idx];
                      let pos = self.position() as u64;
                      interpret_alloc_index.push(pos);
@@ -1975,7 +1974,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          });
  
          // Encode the proc macro data. This affects `tables`, so we need to do this before we
-@@ -702,6 +1339,12 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -702,6 +1338,12 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
          // encode_def_path_table.
          let proc_macro_data = stat!("proc-macro-data", || self.encode_proc_macros());
  
@@ -1988,7 +1987,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          let tables = stat!("tables", || self.tables.encode(&mut self.opaque));
  
          let debugger_visualizers =
-@@ -717,7 +1360,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -717,7 +1359,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              stat!("exported-symbols", || {
                  (
                      self.encode_exported_symbols(tcx.exported_non_generic_symbols(LOCAL_CRATE)),
@@ -1997,7 +1996,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  )
              });
  
-@@ -733,11 +1376,14 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -733,11 +1375,14 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
          // Encode source_map. This needs to be done last, because encoding `Span`s tells us which
          // `SourceFiles` we actually need to encode.
@@ -2013,7 +2012,7 @@ index 40b61a52d231..72e8f2a651f9 100644
          let root = stat!("crate-root", || {
              let attrs = tcx.hir_krate_attrs();
              self.lazy(CrateRoot {
-@@ -796,13 +1442,16 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -796,13 +1441,16 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                  expn_hashes,
                  def_path_hash_map,
                  specialization_enabled_in: tcx.specialization_enabled_in(LOCAL_CRATE),
@@ -2031,7 +2030,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              self.opaque.flush();
              Svh::new(Fingerprint::from_le_bytes(
                  self.metadata_hasher.lock().unwrap().finish_128().to_le_bytes(),
-@@ -810,7 +1459,19 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -810,7 +1458,19 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
          } else {
              tcx.crate_hash(LOCAL_CRATE)
          };
@@ -2051,7 +2050,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
          let unhashed = stat!("final", || {
              // Indexed by dependency `CrateNum`, matching the numbering `encode_crate_deps` uses.
-@@ -822,9 +1483,16 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -822,9 +1482,16 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                      assert_eq!(idx, cnum, "dep_extra_filenames must be indexed by CrateNum");
                  }
              }
@@ -2068,7 +2067,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  dep_extra_filenames,
              })
          });
-@@ -1462,6 +2130,13 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1462,6 +2129,13 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              let def_id = local_id.to_def_id();
              let def_kind = tcx.def_kind(local_id);
              self.tables.def_kind.set_some(def_id.index, def_kind);
@@ -2082,7 +2081,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
              // The `DefCollector` will sometimes create unnecessary `DefId`s
              // for trivial const arguments which are directly lowered to
-@@ -1487,7 +2162,20 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1487,7 +2161,20 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
              if should_encode_span(def_kind) {
                  let def_span = tcx.def_span(local_id);
@@ -2104,7 +2103,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              }
              if should_encode_attrs(def_kind) {
                  self.encode_attrs(local_id);
-@@ -1508,7 +2196,17 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1508,7 +2195,17 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                      .tcx
                      .local_visibility(local_id)
                      .map_id(|mod_id| mod_id.to_local_def_id().local_def_index);
@@ -2123,7 +2122,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              }
              if should_encode_stability(def_kind) {
                  self.encode_stability(def_id);
-@@ -1582,12 +2280,20 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1582,12 +2279,20 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              }
              if let DefKind::Trait | DefKind::Impl { .. } = def_kind {
                  let associated_item_def_ids = self.tcx.associated_item_def_ids(def_id);
@@ -2150,7 +2149,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  for &def_id in associated_item_def_ids {
                      self.encode_info_for_assoc_item(def_id);
                  }
-@@ -1601,22 +2307,24 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1601,22 +2306,24 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                  && tcx.type_of(def_id).skip_binder().is_coroutine_closure()
              {
                  let coroutine_for_closure = self.tcx.coroutine_for_closure(def_id);
@@ -2183,7 +2182,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                          Err(err) => match err {
                              interpret::ErrorHandled::Reported(_, _) => {
                                  self.tcx.dcx().delayed_bug(format!(
-@@ -1679,11 +2387,21 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1679,11 +2386,21 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              if tcx.impl_method_has_trait_impl_trait_tys(def_id)
                  && let Ok(table) = self.tcx.collect_return_position_impl_trait_in_trait_tys(def_id)
              {
@@ -2207,7 +2206,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              }
          }
  
-@@ -1791,12 +2509,49 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1791,12 +2508,49 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
          } else {
              let module_children = tcx.module_children_local(local_def_id);
  
@@ -2262,7 +2261,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  
              let ambig_module_children = tcx
                  .resolutions(())
-@@ -1878,17 +2633,19 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1878,17 +2632,19 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
              debug!("EntryBuilder::encode_mir({:?})", def_id);
              if encode_opt {
@@ -2286,7 +2285,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  }
              }
              let mut is_trivial = false;
-@@ -1898,7 +2655,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1898,7 +2654,7 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                      record!(self.tables.trivial_const[def_id.to_def_id()] <- (val, ty));
                  } else {
                      is_trivial = false;
@@ -2295,7 +2294,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  }
  
                  // FIXME(generic_const_exprs): this feels wrong to have in `encode_mir`
-@@ -1918,13 +2675,13 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1918,13 +2674,13 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                  }
              }
              if !is_trivial {
@@ -2311,7 +2310,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              }
          }
  
-@@ -1990,7 +2747,8 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -1990,7 +2746,8 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
          let (_, macro_def, _) = tcx.hir_expect_item(def_id).expect_macro();
          self.tables.is_macro_rules.set(def_id.local_def_index, macro_def.macro_rules);
@@ -2321,7 +2320,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  
      fn encode_native_libraries(&mut self) -> LazyArray<NativeLib> {
-@@ -2014,14 +2772,25 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -2014,14 +2771,25 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
              &Rc::clone(&self.hygiene_ctxt),
              &mut (&mut *self, &mut syntax_contexts, &mut expn_data_table, &mut expn_hash_table),
              |(this, syntax_contexts, _, _), index, ctxt_data| {
@@ -2349,7 +2348,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  }
              },
          );
-@@ -2288,7 +3057,8 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -2288,7 +3056,8 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
                  if let Ok(mut an) = trait_def.ancestors(tcx, def_id)
                      && let Some(specialization_graph::Node::Impl(parent)) = an.nth(1)
                  {
@@ -2359,7 +2358,7 @@ index 40b61a52d231..72e8f2a651f9 100644
                  }
  
                  // if this is an impl of `CoerceUnsized`, create its
-@@ -2302,13 +3072,34 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -2302,13 +3071,34 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
  
          let trait_impls: Vec<_> = trait_impls
              .into_iter()
@@ -2398,7 +2397,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  
      #[instrument(level = "debug", skip(self))]
-@@ -2344,6 +3135,26 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -2344,6 +3134,26 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
          )
      }
  
@@ -2425,7 +2424,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      // Encodes all symbols exported from this crate into the metadata.
      //
      // This pass is seeded off the reachability list calculated in the
-@@ -2356,7 +3167,28 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
+@@ -2356,7 +3166,28 @@ impl<'a, 'tcx> EncodeContext<'a, 'tcx> {
      ) -> LazyArray<(ExportedSymbol<'static>, SymbolExportInfo)> {
          empty_proc_macro!(self);
  
@@ -2455,7 +2454,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      }
  
      fn encode_dylib_dependency_formats(&mut self) -> LazyArray<Option<LinkagePreference>> {
-@@ -2620,6 +3452,14 @@ pub fn encode_metadata(tcx: TyCtxt<'_>, path: &Path, ref_path: Option<&Path>) {
+@@ -2620,6 +3451,14 @@ pub fn encode_metadata(tcx: TyCtxt<'_>, path: &Path, ref_path: Option<&Path>) {
      }
  }
  
@@ -2470,7 +2469,7 @@ index 40b61a52d231..72e8f2a651f9 100644
  fn with_encode_metadata_header(
      tcx: TyCtxt<'_>,
      path: &Path,
-@@ -2638,12 +3478,26 @@ fn with_encode_metadata_header(
+@@ -2638,12 +3477,26 @@ fn with_encode_metadata_header(
          // Fold in inputs that are not part of the encoded metadata bytes, reduced to a single
          // fingerprint via the stable hasher and then mixed into the byte digest.
          let hir_body_hash = compute_hir_hash(tcx);
@@ -2497,7 +2496,7 @@ index 40b61a52d231..72e8f2a651f9 100644
              hasher.finish()
          });
          metadata_hasher.lock().unwrap().write(&supplement.to_le_bytes());
-@@ -2672,6 +3526,8 @@ fn with_encode_metadata_header(
+@@ -2672,6 +3525,8 @@ fn with_encode_metadata_header(
      // Same with crate_hash.
      encoder.emit_raw_bytes(&Fingerprint::ZERO.to_le_bytes());
  
@@ -2506,7 +2505,7 @@ index 40b61a52d231..72e8f2a651f9 100644
      let source_map_files = tcx.sess.source_map().files();
      let source_file_cache = (Arc::clone(&source_map_files[0]), 0);
      let required_source_files = Some(FxIndexSet::default());
-@@ -2680,6 +3536,10 @@ fn with_encode_metadata_header(
+@@ -2680,6 +3535,10 @@ fn with_encode_metadata_header(
      let mut ecx = EncodeContext {
          opaque: encoder,
          metadata_hasher: Arc::clone(&metadata_hasher),

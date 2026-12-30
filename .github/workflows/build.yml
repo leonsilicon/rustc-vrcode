@@ -9,13 +9,20 @@ on:
         type: choice
         options: [check, fast, release]
         default: fast
+      toolchain:
+        description: Test the toolchain of this earlier run (its number) instead of building one
+        type: string
+        default: ""
       publish:
         description: Publish the toolchain as a release, if all tests pass (only with "release")
         type: boolean
         default: false
 
+run-name: ${{ inputs.toolchain && format('tests of run {0}', inputs.toolchain) || inputs.build }}${{ inputs.publish && ' and publish' || '' }}
+
 permissions:
   contents: read
+  actions: read
 
 env:
   # The same as for the official nightly.
@@ -25,6 +32,7 @@ env:
 jobs:
   check:
     name: patches apply and compile
+    if: ${{ !inputs.toolchain }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -32,3 +40,83 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun scripts/prepare.ts rust
       - run: bun scripts/build.ts check rust
+
+  toolchain:
+    name: toolchain (${{ inputs.build }})
+    if: ${{ !inputs.toolchain && inputs.build != 'check' }}
+    runs-on: macos-15
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun scripts/prepare.ts rust
+      - run: bun scripts/build.ts dist rust ${{ inputs.build == 'release' && '--release' || '' }}
+      - name: Pack
+        run: |
+          name="$(toolchain/bin/rustc --version | sed -E 's/.*\((rustc-vrcode-[0-9a-f]+)\)$/\1/')"
+          case "$name" in rustc-vrcode-*) ;; *) echo "not our version: $name"; exit 1 ;; esac
+          name="$name-aarch64-apple-darwin"
+          mkdir packed && mv toolchain "packed/$name"
+          tar -C packed -cf - "$name" | xz -T0 -6 > "packed/$name.tar.xz"
+          rm -rf "packed/$name"
+          (cd packed && shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256" && ls -lh)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolchain
+          path: packed
+          compression-level: 0
+          retention-days: 30
+
+  test:
+    name: ${{ matrix.name }}
+    needs: toolchain
+    if: ${{ !cancelled() && (inputs.toolchain || needs.toolchain.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "hashes, bitcode", run: "bun tests/bitcode.ts && bun tests/hashes.ts && FLAGS= bun tests/hashes.ts" }
+          - { name: "histories", run: "bun tests/histories.ts" }
+          - { name: "holes", run: "bun tests/holes.ts" }
+          - { name: "edits 1", run: "bun tests/edits.ts --shard 1/2" }
+          - { name: "edits 2", run: "bun tests/edits.ts --shard 2/2" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v5
+        with:
+          name: toolchain
+          path: packed
+          run-id: ${{ inputs.toolchain || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Unpack
+        run: |
+          (cd packed && shasum -a 256 -c ./*.sha256)
+          mkdir toolchain && tar -xJf packed/*.tar.xz -C toolchain --strip-components 1
+          toolchain/bin/rustc -vV
+          echo "RUSTC=$PWD/toolchain/bin/rustc" >> "$GITHUB_ENV"
+          echo "CARGO=$(rustup which cargo)" >> "$GITHUB_ENV"
+      - run: ${{ matrix.run }}
+
+  publish:
+    name: publish
+    needs: [toolchain, test]
+    if: ${{ inputs.publish && inputs.build == 'release' && !inputs.toolchain }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: toolchain
+          path: packed
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          file="$(basename packed/*.tar.xz)"
+          tag="nightly-2026-10-01-${file%-aarch64-apple-darwin.tar.xz}"
+          gh release create "$tag" packed/* --target "$GITHUB_SHA" --title "$tag" --notes "Built and tested by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. For Macs with Apple silicon, with std for iOS, the iOS simulator, Android (arm64) and wasm32."
