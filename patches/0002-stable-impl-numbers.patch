@@ -1,0 +1,132 @@
+Add -Zstable-impl-numbers
+
+The number in the path of an impl comes from its header (trait and type) instead of its position in the
+module, so a new impl does not rename the ones after it.
+
+diff --git a/compiler/rustc_hir_id/src/definitions.rs b/compiler/rustc_hir_id/src/definitions.rs
+index 426a4e010915..5bf991e3ac31 100644
+--- a/compiler/rustc_hir_id/src/definitions.rs
++++ b/compiler/rustc_hir_id/src/definitions.rs
+@@ -7,7 +7,7 @@
+ use std::fmt::{self, Write};
+ use std::hash::Hash;
+ 
+-use rustc_data_structures::fx::FxHashMap;
++use rustc_data_structures::fx::{FxHashMap, FxHashSet};
+ use rustc_data_structures::sorted_map::SortedMap;
+ use rustc_data_structures::stable_hash::StableHasher;
+ use rustc_hashes::Hash64;
+@@ -27,6 +27,10 @@ pub struct PerParentDisambiguatorState {
+     #[cfg(debug_assertions)]
+     parent: Option<LocalDefId>,
+     next: FxHashMap<DefPathData, u32>,
++    /// With `-Zstable-impl-numbers`: what the number of the next impl is derived from.
++    pub impl_header: Option<Hash64>,
++    /// The numbers of impls that were made from an `impl_header`.
++    impls: FxHashSet<u32>,
+ }
+ 
+ impl PerParentDisambiguatorState {
+@@ -35,7 +39,7 @@ impl PerParentDisambiguatorState {
+         PerParentDisambiguatorState {
+             #[cfg(debug_assertions)]
+             parent: Some(_parent),
+-            next: Default::default(),
++            ..Default::default()
+         }
+     }
+ }
+@@ -435,10 +439,20 @@ impl Definitions {
+                 "provided parent and parent in disambiguator must be the same"
+             );
+ 
+-            let next_disamb = disambiguator.next.entry(data).or_insert(0);
+-            let disambiguator = *next_disamb;
+-            *next_disamb = next_disamb.checked_add(1).expect("disambiguator overflow");
+-            disambiguator
++            if data == DefPathData::Impl
++                && let Some(header) = disambiguator.impl_header.take()
++            {
++                let mut number = header.as_u64() as u32;
++                while !disambiguator.impls.insert(number) {
++                    number = number.wrapping_add(1);
++                }
++                number
++            } else {
++                let next_disamb = disambiguator.next.entry(data).or_insert(0);
++                let disambiguator = *next_disamb;
++                *next_disamb = next_disamb.checked_add(1).expect("disambiguator overflow");
++                disambiguator
++            }
+         };
+         let key = DefKey {
+             parent: Some(parent.local_def_index),
+diff --git a/compiler/rustc_interface/src/tests.rs b/compiler/rustc_interface/src/tests.rs
+index 2f9489ac67ad..78e801264559 100644
+--- a/compiler/rustc_interface/src/tests.rs
++++ b/compiler/rustc_interface/src/tests.rs
+@@ -899,6 +899,7 @@ fn test_unstable_options_tracking_hash() {
+     tracked!(small_data_threshold, Some(16));
+     tracked!(split_lto_unit, Some(true));
+     tracked!(src_hash_algorithm, Some(SourceFileHashAlgorithm::Sha1));
++    tracked!(stable_impl_numbers, true);
+     tracked!(stack_protector, StackProtector::All);
+     tracked!(staticlib_hide_internal_symbols, true);
+     tracked!(staticlib_rename_internal_symbols, true);
+diff --git a/compiler/rustc_resolve/src/def_collector.rs b/compiler/rustc_resolve/src/def_collector.rs
+index f3329c3d0398..a2e92d1081a1 100644
+--- a/compiler/rustc_resolve/src/def_collector.rs
++++ b/compiler/rustc_resolve/src/def_collector.rs
+@@ -1,14 +1,18 @@
++use std::hash::Hash;
+ use std::mem;
+ 
+ use rustc_ast::visit::FnKind;
+ use rustc_ast::*;
++use rustc_ast_pretty::pprust;
+ use rustc_attr_ir::target::Target;
+ use rustc_attr_parsing::{AttributeParser, ShouldEmit};
++use rustc_data_structures::stable_hash::StableHasher;
+ use rustc_expand::expand::AstFragment;
+ use rustc_hir as hir;
+ use rustc_hir::def::DefKind;
+ use rustc_hir::def::Namespace::{TypeNS, ValueNS};
+ use rustc_hir::def_id::LocalDefId;
++use rustc_hir::definitions::PerParentDisambiguatorsMap;
+ use rustc_middle::middle::resolve::PerOwnerResolverData;
+ use rustc_middle::ty::TyCtxtFeed;
+ use rustc_span::{Span, Symbol, span_bug, sym};
+@@ -213,6 +217,19 @@ impl<'a, 'ra, 'tcx> visit::Visitor<'a> for DefCollector<'a, 'ra, 'tcx> {
+             ItemKind::DelegationMac(..) => unreachable!(),
+             ItemKind::TestBinderConstraints(..) => DefKind::TestBinderConstraints,
+         };
++        // Then an impl keeps its `DefPathHash` when others are added before it.
++        if let ItemKind::Impl(i) = &i.kind
++            && self.r.tcx.sess.opts.unstable_opts.stable_impl_numbers
++        {
++            let mut header = StableHasher::new();
++            if let Some(of_trait) = &i.of_trait {
++                pprust::path_to_string(&of_trait.trait_ref.path).hash(&mut header);
++            }
++            pprust::ty_to_string(&i.self_ty).hash(&mut header);
++            let parent = self.invocation_parent.parent_def;
++            let numbers = self.r.disambiguators.get_or_create(parent);
++            numbers.impl_header = Some(header.finish());
++        }
+         self.with_owner(
+             i.id,
+             i.kind.ident().map(|ident| ident.name),
+diff --git a/compiler/rustc_session/src/options.rs b/compiler/rustc_session/src/options.rs
+index 4c153cbb8c03..f0dad3a9d7f4 100644
+--- a/compiler/rustc_session/src/options.rs
++++ b/compiler/rustc_session/src/options.rs
+@@ -2911,6 +2911,9 @@ written to standard error output)"),
+         "enable LTO unit splitting (default: no)"),
+     src_hash_algorithm: Option<SourceFileHashAlgorithm> = (None, parse_src_file_hash, [TRACKED],
+         "hash algorithm of source files in debug info (`md5`, `sha1`, or `sha256`)"),
++    stable_impl_numbers: bool = (false, parse_bool, [TRACKED],
++        "derive the number in the path of an impl from its trait and type instead of its position \
++         in the module (default: no)"),
+     #[rustc_lint_opt_deny_field_access("use `Session::stack_protector` instead of this field")]
+     stack_protector: StackProtector = (StackProtector::None, parse_stack_protector, [TRACKED] { MITIGATION: StackProtector },
+         "control stack smash protection strategy (`rustc --print stack-protector-strategies` for details)"),

@@ -1,0 +1,31 @@
+# For rust-lang/rust at the commit in base.txt, with patches/ applied. scripts/build.ts copies this file there and adds
+# `build.description`, the hosts and the targets.
+change-id = "ignore"
+
+[llvm]
+# LLVM as the project's own CI built it for this commit. They delete these files after about half a year.
+download-ci-llvm = true
+
+[build]
+docs = false
+extended = true
+tools = ["clippy", "rustfmt", "src"]
+submodules = true
+locked-deps = true
+# As in the official nightly for macOS.
+allocator = "jemalloc"
+profiler = false
+# The Rust versions of these functions instead of those from compiler-rt, which would need LLVM's sources.
+optimized-compiler-builtins = false
+
+[rust]
+channel = "nightly"
+lld = true
+llvm-tools = true
+codegen-backends = ["llvm"]
+remap-debuginfo = true
+incremental = false
+
+[dist]
+compression-formats = ["gz"]
+compression-profile = "fast"

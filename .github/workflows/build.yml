@@ -1,0 +1,34 @@
+name: build
+
+# By hand only: a build takes hours.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: What to build
+        type: choice
+        options: [check, fast, release]
+        default: fast
+      publish:
+        description: Publish the toolchain as a release, if all tests pass (only with "release")
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # The same as for the official nightly.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  MACOSX_STD_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  check:
+    name: patches apply and compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun scripts/prepare.ts rust
+      - run: bun scripts/build.ts check rust

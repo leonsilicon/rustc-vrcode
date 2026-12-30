@@ -1,0 +1,267 @@
+Write the symbols that a crate needs, also with -Clinker-plugin-lto
+
+With -Zinterface-hash, `libx.symbols` lists the undefined symbols of a crate's objects. With
+-Clinker-plugin-lto, those objects are LLVM bitcode, which the `object` crate cannot read, so the LLVM
+backend writes the names right before it writes the bitcode. A crate with `global_asm!` or a naked
+function gets no list: without the file, it can need any symbol.
+
+diff --git a/compiler/rustc_codegen_llvm/src/back/write.rs b/compiler/rustc_codegen_llvm/src/back/write.rs
+index ea37fc9666ae..5d06ffdd1c33 100644
+--- a/compiler/rustc_codegen_llvm/src/back/write.rs
++++ b/compiler/rustc_codegen_llvm/src/back/write.rs
+@@ -5,7 +5,7 @@ use std::sync::Arc;
+ use std::{fs, slice, str};
+ 
+ use libc::{c_char, c_int, c_void, size_t};
+-use rustc_codegen_ssa::back::link::ensure_removed;
++use rustc_codegen_ssa::back::link::{ensure_removed, undefined_symbols_path};
+ use rustc_codegen_ssa::back::versioned_llvm_target;
+ use rustc_codegen_ssa::back::write::{
+     BitcodeSection, CodegenContext, EmitObj, InlineAsmError, ModuleConfig, SharedEmitter,
+@@ -945,6 +945,28 @@ pub(crate) fn optimize(
+     }
+ }
+ 
++/// The names of all symbols that this module needs and does not have, each with a zero byte after it.
++/// `None` if it has assembly, which only an assembler can read.
++fn undefined_symbols(llmod: &llvm::Module) -> Option<Vec<u8>> {
++    if llvm::has_module_inline_asm(llmod) {
++        return None;
++    }
++    let mut names = Vec::new();
++    for value in base::iter_functions(llmod).chain(base::iter_globals(llmod)) {
++        // The code of the second kind is only there to be inlined.
++        let defined = !llvm::is_declaration(value)
++            && llvm::get_linkage(value) != llvm::Linkage::AvailableExternallyLinkage;
++        let name = llvm::get_value_name(value);
++        if defined || name.starts_with(b"llvm.") {
++            continue;
++        }
++        // LLVM does not change the names that start with this byte.
++        names.extend_from_slice(name.strip_prefix(b"\x01").unwrap_or(&name));
++        names.push(0);
++    }
++    Some(names)
++}
++
+ pub(crate) fn codegen(
+     cgcx: &CodegenContext,
+     prof: &SelfProfilerRef,
+@@ -980,6 +1002,17 @@ pub(crate) fn codegen(
+         let bc_out = cgcx.output_filenames.temp_path_for_cgu(OutputType::Bitcode, &module.name);
+         let obj_out = cgcx.output_filenames.temp_path_for_cgu(OutputType::Object, &module.name);
+ 
++        if config.emit_undefined_symbols {
++            let path = undefined_symbols_path(&obj_out);
++            // One that is left from another compilation would be wrong.
++            ensure_removed(dcx, &path);
++            if let Some(names) = undefined_symbols(llmod)
++                && let Err(err) = fs::write(&path, names)
++            {
++                dcx.emit_err(WriteBytecode { path: &path, err });
++            }
++        }
++
+         if config.bitcode_needed() {
+             if config.emit_bc || config.emit_obj == EmitObj::Bitcode {
+                 let thin = {
+diff --git a/compiler/rustc_codegen_llvm/src/base.rs b/compiler/rustc_codegen_llvm/src/base.rs
+index cf278694399f..cb6f693b9c30 100644
+--- a/compiler/rustc_codegen_llvm/src/base.rs
++++ b/compiler/rustc_codegen_llvm/src/base.rs
+@@ -54,6 +54,10 @@ pub(crate) fn iter_globals(llmod: &llvm::Module) -> ValueIter<'_> {
+     unsafe { ValueIter { cur: llvm::LLVMGetFirstGlobal(llmod), step: llvm::LLVMGetNextGlobal } }
+ }
+ 
++pub(crate) fn iter_functions(llmod: &llvm::Module) -> ValueIter<'_> {
++    unsafe { ValueIter { cur: llvm::LLVMGetFirstFunction(llmod), step: llvm::LLVMGetNextFunction } }
++}
++
+ pub(crate) fn iter_global_aliases(llmod: &llvm::Module) -> ValueIter<'_> {
+     unsafe {
+         ValueIter { cur: llvm::LLVMGetFirstGlobalAlias(llmod), step: llvm::LLVMGetNextGlobalAlias }
+diff --git a/compiler/rustc_codegen_llvm/src/llvm/ffi.rs b/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
+index 655a79e341bd..85b70b70af3f 100644
+--- a/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
+@@ -2121,6 +2121,9 @@ unsafe extern "C" {
+         ConstraintsLen: size_t,
+     ) -> bool;
+ 
++    /// The assembly of a module. See `Module::getModuleInlineAsm`.
++    pub(crate) fn LLVMGetModuleInlineAsm(M: &Module, Len: &mut size_t) -> *const c_char;
++
+     /// Append inline assembly to a module. See `Module::appendModuleInlineAsm`.
+     pub(crate) fn LLVMRustAppendModuleInlineAsm(
+         M: &Module,
+diff --git a/compiler/rustc_codegen_llvm/src/llvm/mod.rs b/compiler/rustc_codegen_llvm/src/llvm/mod.rs
+index 89e4d60656d3..d107c71494e3 100644
+--- a/compiler/rustc_codegen_llvm/src/llvm/mod.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/mod.rs
+@@ -478,6 +478,13 @@ pub(crate) fn set_dso_local<'ll>(v: &'ll Value) {
+     }
+ }
+ 
++/// Whether `global_asm!` or a naked function is in this module.
++pub(crate) fn has_module_inline_asm(llmod: &Module) -> bool {
++    let mut len = 0;
++    unsafe { LLVMGetModuleInlineAsm(llmod, &mut len) };
++    len != 0
++}
++
+ /// Safe wrapper for `LLVMRustAppendModuleInlineAsm`, which delegates to
+ /// `Module::appendModuleInlineAsm`.
+ pub(crate) fn append_module_inline_asm<'ll>(
+diff --git a/compiler/rustc_codegen_ssa/src/back/link.rs b/compiler/rustc_codegen_ssa/src/back/link.rs
+index 45ab9b8bc3b3..1d4d27656ab9 100644
+--- a/compiler/rustc_codegen_ssa/src/back/link.rs
++++ b/compiler/rustc_codegen_ssa/src/back/link.rs
+@@ -25,7 +25,9 @@ use rustc_hir::def_id::{CrateNum, LOCAL_CRATE};
+ use rustc_lint_defs::builtin::{LINKER_INFO, LINKER_MESSAGES};
+ use rustc_macros::Diagnostic;
+ use rustc_metadata::EncodedMetadata;
+-use rustc_metadata::fs::{METADATA_FILENAME, copy_to_stdout, emit_wrapper_file};
++use rustc_metadata::fs::{
++    METADATA_FILENAME, copy_to_stdout, emit_wrapper_file, symbol_key, write_used_symbols,
++};
+ use rustc_middle::diagnostics::DuplicateEiiImpls;
+ use rustc_middle::lint::emit_lint_base;
+ use rustc_middle::middle::debugger_visualizer::DebuggerVisualizerFile;
+@@ -321,6 +323,17 @@ pub fn link_binary(
+         sess.dcx().abort_if_errors();
+     }
+ 
++    // Bitcode that is embedded in an object can need more than the object does.
++    if sess.opts.unstable_opts.interface_hash
++        && (!sess.opts.cg.embed_bitcode || sess.opts.cg.linker_plugin_lto.enabled())
++    {
++        sess.time("write_used_symbols", || {
++            if let Some(symbols) = used_symbols(&compiled_modules) {
++                write_used_symbols(sess, outputs, symbols);
++            }
++        });
++    }
++
+     for &crate_type in &crate_info.crate_types {
+         // Ignore executable crates if we have -Z no-codegen, as they will error.
+         if (sess.opts.unstable_opts.no_codegen || !sess.opts.output_types.should_codegen())
+@@ -452,6 +465,10 @@ pub fn link_binary(
+                     ensure_removed(sess.dcx(), obj);
+                 }
+ 
++                if let Some(ref obj) = module.object {
++                    ensure_removed(sess.dcx(), &undefined_symbols_path(obj));
++                }
++
+                 if !preserve_objects && let Some(ref obj) = module.global_asm_object {
+                     ensure_removed(sess.dcx(), obj);
+                 }
+@@ -537,6 +554,39 @@ pub fn each_linked_rlib(
+     Ok(())
+ }
+ 
++/// Where the names of the symbols that a module needs and does not have are, next to its "object",
++/// if that is bitcode, see `ModuleConfig::emit_undefined_symbols`. Each name ends with a zero byte.
++pub fn undefined_symbols_path(object: &Path) -> PathBuf {
++    object.with_extension(UNDEFINED_SYMBOLS_EXTENSION)
++}
++
++pub(crate) const UNDEFINED_SYMBOLS_EXTENSION: &str = "symbols";
++
++/// The `symbol_key`s of all symbols that these modules need and do not have, if that is known.
++fn used_symbols(compiled_modules: &CompiledModules) -> Option<BTreeSet<u64>> {
++    let mut symbols = BTreeSet::new();
++    let mut insert = |name: &[u8]| {
++        symbols.insert(symbol_key(name));
++        // Some platforms put this in front of all names.
++        symbols.extend(name.strip_prefix(b"_").map(symbol_key));
++    };
++    let objects = compiled_modules.modules.iter().flat_map(|m| [&m.object, &m.global_asm_object]);
++    for path in objects.flatten() {
++        let data = unsafe { Mmap::map(File::open(path).ok()?) }.ok()?;
++        if let Ok(object) = object::File::parse(&*data) {
++            for symbol in object.symbols().filter(|symbol| symbol.is_undefined()) {
++                insert(symbol.name_bytes().ok()?);
++            }
++        } else {
++            // With `-Clinker-plugin-lto`, this is bitcode, and the backend wrote the list. It does
++            // not if the module has assembly, which can refer to anything.
++            let names = fs::read(undefined_symbols_path(path)).ok()?;
++            names.split(|&byte| byte == 0).filter(|name| !name.is_empty()).for_each(&mut insert);
++        }
++    }
++    Some(symbols)
++}
++
+ /// Create an 'rlib'.
+ ///
+ /// An rlib in its current incarnation is essentially a renamed .a file (with "dummy" object files).
+diff --git a/compiler/rustc_codegen_ssa/src/back/write.rs b/compiler/rustc_codegen_ssa/src/back/write.rs
+index 04be7956e827..1221ac45bfc7 100644
+--- a/compiler/rustc_codegen_ssa/src/back/write.rs
++++ b/compiler/rustc_codegen_ssa/src/back/write.rs
+@@ -32,7 +32,7 @@ use rustc_structures::CrateType;
+ use rustc_target::spec::{MergeFunctions, SanitizerSet};
+ use tracing::debug;
+ 
+-use crate::back::link::ensure_removed;
++use crate::back::link::{UNDEFINED_SYMBOLS_EXTENSION, ensure_removed, undefined_symbols_path};
+ use crate::back::lto::{self, SerializedModule, check_lto_allowed};
+ use crate::diagnostics::ErrorCreatingRemarkDir;
+ use crate::traits::*;
+@@ -96,6 +96,9 @@ pub struct ModuleConfig {
+     pub emit_asm: bool,
+     pub emit_obj: EmitObj,
+     pub emit_thin_lto_summary: bool,
++    /// Whether to write the names of undefined symbols next to an "object" that is bitcode, for
++    /// `-Zinterface-hash`: nothing here can read them from the bitcode.
++    pub emit_undefined_symbols: bool,
+ 
+     // Miscellaneous flags. These are mostly copied from command-line
+     // options.
+@@ -221,6 +224,10 @@ impl ModuleConfig {
+                 sess.opts.output_types.contains_key(&OutputType::ThinLinkBitcode),
+                 false
+             ),
++            emit_undefined_symbols: if_regular!(
++                sess.opts.unstable_opts.interface_hash && emit_obj == EmitObj::Bitcode,
++                false
++            ),
+ 
+             verify_llvm_ir: sess.verify_llvm_ir(),
+             lint_llvm_ir: sess.opts.unstable_opts.lint_llvm_ir,
+@@ -477,6 +484,13 @@ fn copy_all_cgu_workproducts_to_incr_comp_cache_dir(
+         if let Some(object_file_path) = &module.object {
+             files.push((OutputType::Object.extension(), object_file_path.as_path()));
+         }
++        let undefined_symbols = module.object.as_deref().map(undefined_symbols_path);
++        if sess.opts.unstable_opts.interface_hash
++            && let Some(path) = &undefined_symbols
++            && path.exists()
++        {
++            files.push((UNDEFINED_SYMBOLS_EXTENSION, path.as_path()));
++        }
+         if let Some(global_asm_object_file_path) = &module.global_asm_object {
+             files.push(("asm.o", global_asm_object_file_path.as_path()));
+         }
+@@ -626,6 +640,7 @@ pub fn produce_final_output_artifacts(
+             if !keep_numbered_objects {
+                 if let Some(ref path) = module.object {
+                     ensure_removed(sess.dcx(), path);
++                    ensure_removed(sess.dcx(), &undefined_symbols_path(path));
+                 }
+ 
+                 if let Some(ref path) = module.global_asm_object {
+@@ -945,6 +960,12 @@ fn execute_copy_from_cache_work_item(
+     if should_emit_obj && object.is_none() {
+         dcx.emit_fatal(diagnostics::NoSavedObjectFile { cgu_name: &module.name })
+     }
++    if module_config.emit_undefined_symbols
++        && let Some(object) = &object
++        && let Some(saved_file) = module.source.saved_files.get(UNDEFINED_SYMBOLS_EXTENSION)
++    {
++        load_from_incr_comp_dir(undefined_symbols_path(object), &saved_file);
++    }
+ 
+     CompiledModule {
+         kind: ModuleKind::Regular,
