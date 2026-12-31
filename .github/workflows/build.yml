@@ -77,7 +77,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "hashes, bitcode", run: "bun tests/bitcode.ts && bun tests/hashes.ts && FLAGS= bun tests/hashes.ts" }
+          - { name: "hashes, spans, bitcode", run: "bun tests/bitcode.ts && bun tests/spans.ts -v && FLAGS= bun tests/spans.ts && bun tests/hashes.ts && FLAGS= bun tests/hashes.ts" }
           - { name: "histories", run: "bun tests/histories.ts" }
           - { name: "holes", run: "bun tests/holes.ts" }
           - { name: "edits 1", run: "bun tests/edits.ts --shard 1/2" }

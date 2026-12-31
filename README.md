@@ -31,6 +31,10 @@ symbols that was in the list. **A file that is missing means "anything"**: then 
 - if the crate has `global_asm!` or a naked function and is compiled to bitcode, since only an assembler can read those;
 - if the objects have embedded bitcode (`-C embed-bitcode=yes`, without `-C linker-plugin-lto`), which can need more than they do.
 
+Lines are left out of the hashes where they can be, because they move with every edit. They are covered where a dependent copies
+them: in bodies that it can take over, in the names of a module, an enum or a trait for those who import all of them with `*`, and
+in the outlives bounds (`T: 'a`) of types and traits. `tests/spans.ts` looks for others.
+
 Procedural macros have no `.items`. What a macro does is not in its metadata.
 
 `tests/harness.ts` has a small implementation of these rules.
